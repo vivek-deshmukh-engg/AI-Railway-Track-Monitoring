@@ -1,125 +1,154 @@
-# AI-Powered Distributed Railway Track Health Monitoring and Predictive Maintenance System
+# AI-Powered Distributed Railway Track Health Monitoring
 
-A proposed engineering project to explore distributed sensing for railway-track condition monitoring and maintenance decision support.
+A software reference prototype for validating time-stamped trackside sensor telemetry and flagging unusual acceleration-magnitude readings against a per-node baseline.
 
-> **Project status: Concept / documentation stage.** No implementation code, deployed sensor network, trained AI model, dataset, measured accuracy, or field-test results have been added to this repository yet. The architecture below is a proposed design direction, not a claim of completed functionality.
+> **Implementation status:** This repository now contains a Python CSV ingestion/validation pipeline, acceleration feature calculation, a transparent median/MAD anomaly-scoring baseline, a command-line interface and unit tests. It does **not** contain a deployed sensor network, railway installation, trained machine-learning model, real railway dataset, or field-test results. The anomaly scorer is a statistical baseline, not predictive maintenance or a failure prediction model.
 
-## 1. Problem statement
+## 1. Problem and scope
 
-Railway track condition can change due to wear, geometry variation, vibration, loose components and environmental effects. Periodic inspection provides important information, but a distributed sensing approach could supplement inspection by collecting condition indicators over time and highlighting locations that may need attention.
+Trackside condition monitoring can produce time-series data that needs quality checks, contextual analysis and inspection prioritization. This repository starts with the software data path rather than assuming a specific sensor network or making unsafe claims about railway deployment.
 
-This project aims to investigate a low-cost, modular monitoring architecture. It is not intended to replace certified railway inspection systems or safety procedures.
+The current prototype accepts CSV records containing a node identifier, timestamp and three-axis acceleration. It validates records, calculates acceleration magnitude and scores observations against an initial baseline for each node.
 
-## 2. Proposed objectives
+This is an offline research/learning tool. It is not connected to operational railway infrastructure and must not be used to make safety-critical decisions.
 
-- Define measurable track-condition indicators suitable for non-invasive or safely mounted sensors.
-- Collect time-stamped measurements from distributed sensing nodes.
-- Transmit node data to a central gateway or monitoring application.
-- Detect abnormal patterns using transparent signal-processing rules first.
-- Evaluate whether machine-learning models improve anomaly classification or maintenance prioritization.
-- Display node health, trends and flagged locations on a monitoring dashboard.
+## 2. Implemented software
 
-## 3. Proposed high-level architecture
+- CSV input with required-field validation.
+- ISO-8601 timestamp parsing.
+- Finite numeric checks to reject NaN and infinity.
+- Per-node sorting and baseline separation.
+- Three-axis acceleration magnitude calculation.
+- Median and median absolute deviation (MAD) baseline.
+- Robust z-score anomaly flagging.
+- CSV output with feature values, anomaly flags and baseline sample count.
+- Unit tests for parsing, validation and anomaly scoring.
 
-```text
-Trackside sensing nodes
-(vibration / temperature / other validated sensors)
-             |
-             v
-Local acquisition + timestamp + node ID
-             |
-      wired / wireless link
-             |
-             v
-Gateway / edge processor
-             |
-      secure data transfer
-             |
-             v
-Central storage + signal analysis
-             |
-             v
-Anomaly scoring / predictive analysis
-             |
-             v
-Dashboard, alerts and inspection queue
+## 3. Data format
+
+Required columns:
+
+| Column | Description |
+|---|---|
+| `timestamp` | ISO-8601 timestamp; UTC is recommended |
+| `node_id` | Stable identifier for the sensing node |
+| `accel_x` | Acceleration X-axis value |
+| `accel_y` | Acceleration Y-axis value |
+| `accel_z` | Acceleration Z-axis value |
+| `temperature_c` | Optional temperature in °C |
+
+Example schema (illustrative only; not measured railway data):
+
+```csv
+timestamp,node_id,accel_x,accel_y,accel_z,temperature_c
+2026-01-01T10:00:00Z,NODE-A,0.02,0.01,9.79,24.5
 ```
 
-The sensing method, communications technology and installation arrangement must be selected only after a railway-domain safety and feasibility review. No sensor should be attached to an operational track without authorization and an approved engineering method.
+Acceleration units must be consistent within the input file and documented by whoever collected the data. The current pipeline does not infer units, apply sensor calibration or compensate for mounting orientation.
 
-## 4. Candidate data to investigate
+## 4. Analysis method
 
-| Data stream | Potential purpose | Validation required |
-|---|---|---|
-| Vibration / acceleration | Identify unusual vibration signatures | Sensor mounting, sampling rate, train speed and track context |
-| Temperature | Observe thermal changes in selected components | Sensor location, environmental effects and reference limits |
-| Node diagnostics | Battery, supply voltage, uptime and communication quality | Hardware-specific calibration |
-| Location / node ID | Associate observations with a track segment | Surveyed installation coordinates and mapping accuracy |
+For each node independently:
 
-These are candidate signals, not a finalized bill of materials.
+1. Sort records by timestamp.
+2. Use the first `N` valid records as the baseline (default `N=20`).
+3. Calculate acceleration magnitude:
 
-## 5. Proposed analytics workflow
+```text
+magnitude = sqrt(accel_x² + accel_y² + accel_z²)
+```
 
-1. **Data acquisition:** Record raw readings with timestamp, node identifier and sensor metadata.
-2. **Quality checks:** Detect missing samples, saturation, sensor disconnection and clock drift.
-3. **Pre-processing:** Filter noise and segment measurements into consistent windows.
-4. **Feature extraction:** Evaluate time-domain and frequency-domain features appropriate to the chosen sensor.
-5. **Baseline model:** Establish transparent thresholds or statistical anomaly detection.
-6. **ML evaluation:** Only after collecting labelled data, compare suitable models using train/validation/test separation.
-7. **Maintenance output:** Provide an anomaly score and supporting evidence for human inspection.
+4. Calculate the baseline median and median absolute deviation (MAD).
+5. Score subsequent records using:
 
-A predictive-maintenance claim requires longitudinal, labelled data and a defined prediction target. An anomaly detector alone does not prove remaining useful life or predict a failure date.
+```text
+robust_z = abs(value - baseline_median) / (1.4826 × MAD)
+```
 
-## 6. Evaluation plan
+6. Flag a candidate anomaly when robust z-score is greater than or equal to the selected threshold (default 3.5).
 
-The project should report, when data becomes available:
+If MAD is zero, a value equal to the baseline median receives score 0; a different value receives an infinite score. This makes constant baselines sensitive to any deviation and must be interpreted carefully.
 
-- Sensor sampling rate and data completeness.
-- Node-to-gateway packet delivery and latency.
-- False alarms per operating period.
-- Precision, recall and F1-score for labelled anomaly classes.
-- Performance across different operating conditions.
-- Model inference time and resource use.
-- Comparison against a simple baseline.
+The first baseline records are not written to the scored output. They are used to estimate normal behavior for that node.
 
-No numerical performance results are claimed at this stage.
+## 5. Setup
 
-## 7. Safety and deployment constraints
+Requires Python 3.10 or later. The current implementation uses only the Python standard library at runtime.
 
-Railway infrastructure is safety-critical. Prototype testing must be performed on a bench, laboratory rig or authorized non-operational test setup. Do not enter track areas, mount hardware on operational infrastructure, interfere with signalling, or conduct field trials without railway authority approval and applicable safety supervision.
+Clone the repository and install the local package:
 
-Any future deployment would require domain-expert review, electrical/mechanical qualification, environmental testing, cybersecurity assessment and formal approval.
+```bash
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# macOS / Linux:
+source .venv/bin/activate
 
-## 8. Planned repository structure
+python -m pip install -e .
+```
+
+## 6. Run the pipeline
+
+```bash
+railway-monitor data/your_sensor_data.csv --baseline-samples 20 --threshold 3.5 --output results.csv
+```
+
+You can also run it without installing the command-line entry point:
+
+```bash
+python -m railway_monitor.cli data/your_sensor_data.csv --baseline-samples 20 --threshold 3.5 --output results.csv
+```
+
+The input file must contain more than the configured number of valid baseline records for every node. Invalid rows are reported to standard error and skipped; if a node does not have enough valid rows beyond its baseline, analysis stops with an error.
+
+## 7. Run tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests cover valid record parsing, invalid timestamps, non-finite sensor values, minimum baseline size and a large deviation against a constant baseline.
+
+## 8. Repository structure
 
 ```text
 AI-Railway-Track-Monitoring/
-├── README.md
-├── docs/
-│   ├── system-requirements.md
-│   ├── architecture.md
-│   ├── sensor-selection.md
-│   └── test-plan.md
-├── hardware/
-├── firmware/
 ├── data/
 │   └── README.md
-├── analytics/
-├── dashboard/
-└── results/
-    └── README.md
+├── docs/
+├── src/
+│   └── railway_monitor/
+│       ├── __init__.py
+│       ├── anomaly.py
+│       ├── cli.py
+│       └── schema.py
+├── tests/
+│   └── test_pipeline.py
+├── pyproject.toml
+└── README.md
 ```
 
-Do not commit confidential railway data, personal information or large raw datasets without checking permissions and repository storage requirements.
+## 9. Important limitations
 
-## 9. Immediate next steps
+- No real sensor dataset is bundled.
+- No sensor node firmware, gateway, radio link or dashboard is implemented yet.
+- No trained AI model is included.
+- A statistical outlier is not necessarily a rail defect; it may be caused by train speed, sensor mounting, weather, maintenance activity, sensor faults or data corruption.
+- The baseline assumes the first N valid records represent normal operation. If they contain abnormal conditions, scores can be misleading.
+- This is not a predictive-maintenance model and does not estimate remaining useful life or predict a failure date.
+- No railway field testing, safety approval or operational validation is claimed.
 
-- Define the exact track defect or condition being monitored.
-- Select one measurable signal and justify the sensor.
-- Build a safe bench prototype and document its wiring.
-- Collect repeatable baseline and abnormal-condition measurements.
-- Establish a labelled dataset before training an ML model.
-- Add code, test records, diagrams and measured results as they are produced.
+## 10. Planned development
+
+1. Define the exact condition and inspection question with a railway-domain expert.
+2. Choose and document a safe, authorized bench sensor setup.
+3. Add sampling-rate, sensor calibration, unit and node metadata.
+4. Add windowed time/frequency features after validating acquisition quality.
+5. Collect permission-cleared labelled data and compare the baseline with suitable supervised models.
+6. Evaluate false alarms, missed detections, latency and node communication reliability.
+7. Add a gateway/dashboard only after the data contract and transport are defined.
+
+Any physical railway testing requires explicit authorization and an approved safety plan. Do not enter track areas, attach devices to operational infrastructure or interfere with signalling systems.
 
 ## Author
 
